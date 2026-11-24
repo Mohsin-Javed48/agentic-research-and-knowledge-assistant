@@ -1,0 +1,68 @@
+-- DATABASE AND BACKEND
+
+cd "C:\MOHSIN\LLM projects\New folder"
+
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+}
+
+docker compose up -d --wait db
+
+cd apps/api
+uv sync --frozen --group local-embeddings
+uv run alembic upgrade head
+# First setup: index the included papers (safe to rerun).
+uv run python -m app.services.indexing.seed_samples
+uv run uvicorn app.main:app --reload --reload-dir app --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
+
+
+-- FRONTEND
+
+cd "C:\MOHSIN\LLM projects\New folder\apps\web"
+npm ci
+npm run dev
+
+
+
+App: http://localhost:3000
+API documentation: http://127.0.0.1:8000/docs
+Readiness check: http://127.0.0.1:8000/api/v1/health
+
+Database: 127.0.0.1:15432 by default. DB_PORT and the port in DATABASE_URL must match.
+Port 55432 is reserved by Windows on this machine. Existing database data is preserved.
+The frontend proxies /api/v1 to the backend, so use the app's normal origin.
+Set API_INTERNAL_URL in apps/web/.env.local only if the backend runs elsewhere.
+Fonts and icons are bundled locally; no browser font CDN is required.
+
+-- PHASE 7 CHECKS (from apps/web)
+npm run lint
+npm run typecheck
+npm run format:check
+npm run test:e2e
+npm run test:proxy
+npm run build
+
+The proxy checks start an isolated local server on3101 and a fake upstream on18005.
+The browser suite mocks answers and research jobs; it does not measure model quality.
+
+-- PHASE 8 CHECKS
+# From apps/api, after applying migrations:
+$env:RUN_DB_TESTS = '1'
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run alembic check
+# From repo root, after npm run build in apps/web:
+python scripts/scan_secrets.py
+# Production: configure a persistent random PRIVACY_HASH_KEY of at least 32 characters.
+# Quotas persist in PostgreSQL; 429 responses include Retry-After in seconds.
+
+
+cd "C:\MOHSIN\LLM projects\New folder"
+
+# Make the backend's app package available to your root-level script.
+$env:PYTHONPATH = (Resolve-Path ".\apps\api").Path
+
+# Use backend dependencies plus Sentence Transformers.
+uv run --project .\apps\api --frozen --with sentence-transformers python .\embed_query.py
